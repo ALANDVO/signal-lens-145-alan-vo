@@ -105,6 +105,27 @@ class TestSignals:
 
 
 class TestSignalAnalysis:
+
+    @pytest.mark.asyncio
+    async def test_compute_statistical_features_mad(self, db_session, test_user):
+        """Test that compute_statistical_features includes MAD (Median Absolute Deviation)."""
+        from app.services.signal_analysis import compute_statistical_features
+        import numpy as np
+
+        # Test with data that has known MAD
+        data = np.array([1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float32)
+        features = compute_statistical_features(data)
+        assert "mad" in features, "MAD should be included in statistical features"
+        # For data [1,2,3,4,5], median is 3, absolute deviations are [2,1,0,1,2], median of [0,1,1,2,2] is 1
+        assert features["mad"] == 1.0, f"Expected MAD=1.0, got {features['mad']}"
+
+        # Test with random data
+        np.random.seed(42)
+        data2 = np.random.randn(100).astype(np.float32)
+        features2 = compute_statistical_features(data2)
+        assert "mad" in features2, "MAD should be included for random data"
+        assert isinstance(features2["mad"], float), "MAD should be a float"
+
     @pytest.mark.asyncio
     async def test_statistical_analysis(self, db_session, test_user):
         from app.services.signal_analysis import statistical_analysis
