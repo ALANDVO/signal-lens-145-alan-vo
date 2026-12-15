@@ -105,13 +105,26 @@ def statistical_analysis(data: np.ndarray, params: Dict[str, Any]) -> Tuple[Dict
 
 
 def detect_statistical_anomalies(data: np.ndarray, window_size: int, threshold: float) -> np.ndarray:
+    """Detect anomalies using rolling z-scores with MAD for robust scale estimation.
+
+    Uses Median Absolute Deviation (MAD) instead of standard deviation
+    for robustness against outliers.
+    """
     if len(data) < window_size * 2:
         return np.array([], dtype=int)
 
-    rolling_mean = pd.Series(data).rolling(window=window_size, center=True).mean()
-    rolling_std = pd.Series(data).rolling(window=window_size, center=True).std()
+    from app.services.signal_analysis import compute_statistical_features
+    features = compute_statistical_features(data)
+    mad = features.get("mad", 1.0)
 
-    z_scores = np.abs((data - rolling_mean) / (rolling_std + 1e-10))
+    rolling_mean = pd.Series(data).rolling(window=window_size, center=True).mean()
+    # Use MAD-based rolling scale for robustness
+    # MAD is less sensitive to outliers than standard deviation
+    rolling_mad = pd.Series(data).rolling(window=window_size, center=True).apply(
+        lambda x: statistics.median([abs(i - statistics.median(x)) for i in x]) if len(x) > 2 else mad
+    )
+
+    z_scores = np.abs((data - rolling_mean) / (rolling_mad + 1e-10))
     anomalies = np.where(z_scores > threshold)[0]
     return anomalies
 
