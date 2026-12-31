@@ -1,5 +1,6 @@
 # Signal Lens - Backend Tests
 import pytest
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -13,6 +14,7 @@ from app.main import app
 from app.core.database import Base, get_db
 from app.core.config import Settings
 from app.models import User, UserRole, Signal, Analysis
+from app.core.auth import get_current_user
 from app.services.signal_analysis import load_signal_data
 
 # Test database
@@ -33,6 +35,32 @@ async def override_get_db():
 
 
 app.dependency_overrides[get_db] = override_get_db
+
+
+async def override_get_current_user(db: AsyncSession = Depends(get_db)):
+    """Override get_current_user to return the authenticated user for tests."""
+    from sqlalchemy import select
+    from app.models import User, UserRole
+    # Use the test's database session to find the test user
+    async with TestingSessionLocal() as session:
+        result = await session.execute(select(User).where(User.email == "test@example.com"))
+        user = result.scalar_one_or_none()
+        if user:
+            return user
+        # Create and return a minimal test user
+        user = User(
+            keycloak_sub="test-sub",
+            email="test@example.com",
+            name="Test User",
+            role=UserRole.VIEWER,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        return user
+
+
+app.dependency_overrides[get_current_user] = override_get_current_user
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -103,6 +131,40 @@ class TestSignals:
         response = client.get("/api/signals")
         assert response.status_code == 401
 
+
+
+
+class TestSignalUpload:
+    async def test_upload_signal_with_owner_id(self, db_session, test_user, client):
+        """Test that authenticated signal upload returns owner_id in response."""
+        import numpy as np
+        import tempfile, os
+
+        # Create test data file (NPY format)
+        data = np.random.randn(100).astype(np.float32)
+        with tempfile.NamedTemporaryFile(suffix=".npy", delete=False) as f:
+            np.save(f, data)
+            tmp_path = f.name
+
+        try:
+            response = client.post(
+                "/api/signals",
+                data={
+                    "name": "Test Owner Signal",
+                    "sample_rate": 1000,
+                    "duration_seconds": 10,
+                    "channels": 1,
+                },
+                files={"file": ("test.npy", data.tobytes(), "application/octet-stream")},
+            )
+            assert response.status_code == 201, f"Expected 201, got {response.status_code}: {response.json()}"
+            body = response.json()
+            assert "owner_id" in body, f"owner_id not in response: {body}"
+            assert body["owner_id"] == test_user.id, f"Expected owner_id={test_user.id}, got {body['owner_id']}"
+            assert body["name"] == "Test Owner Signal"
+            assert "id" in body
+        finally:
+            os.unlink(tmp_path)
 
 class TestSignalAnalysis:
 
@@ -264,6 +326,10 @@ class TestModels:
             assert analysis.method == "statistical"
         finally:
             os.unlink(temp_path)
+
+
+
+
 
 
 class TestImportant:

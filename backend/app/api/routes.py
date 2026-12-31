@@ -136,6 +136,7 @@ async def upload_signal(
         "duration_seconds": signal.duration_seconds,
         "channels": signal.channels,
         "description": signal.description,
+        "owner_id": user.id,
         "created_at": signal.created_at.isoformat(),
     }
 
